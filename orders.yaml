@@ -1,0 +1,254 @@
+openapi: 3.0.0
+info:
+  title: Movie Ticketing API
+  version: 1.0.0
+  description: >
+    This service manages creation and retrieval of movie
+    ticket orders. An order places a hold on selected seats for a given
+    showtime and, if payment is provided, confirms tickets and returns
+    codes for use.
+
+
+tags:
+  - name: Showtimes
+  - name: Seats
+  - name: Orders
+  - name: Payments
+
+paths:
+  /showtimes:
+    get:
+      tags: [Showtimes]
+      summary: List showtimes for a movie on a date
+      parameters:
+        - in: query
+          name: movieId
+          required: true
+          schema: { type: string }
+          description: Movie
+        - in: query
+          name: date
+          required: true
+          schema: { type: string, format: date }
+          description: Calendar date (YYYY-MM-DD)
+      responses:
+        '200':
+          description: Showtimes found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  showtimes:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Showtime'
+              examples:
+                example:
+                  value:
+                    showtimes:
+                      - id: sh_101
+                        startTime: "2025-10-27T19:00:00"
+                        auditorium: "Auditorium 3"
+                      - id: sh_102
+                        startTime: "2025-10-27T21:30:00"
+                        auditorium: "Auditorium 1 IMAX"
+        '404':
+          description: Movie not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /showtimes/{showtimeId}/seats:
+    get:
+      tags: [Seats]
+      summary: Get a theater map of all seats and availability for a showtime
+      parameters:
+        - in: path
+          name: showtimeId
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Seat availability returned
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  seats:
+                    type: array
+                    items: { $ref: '#/components/schemas/Seat' }
+              examples:
+                example:
+                  value:
+                    seats:
+                      - seatId: "B6"
+                        row: "B"
+                        number: 6
+                        status: AVAILABLE
+                      - seatId: "A11"
+                        row: "A"
+                        number: 11
+                        status: OCCUPIED
+        '404':
+          description: Time not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /orders:
+    post:
+      tags: [Orders]
+      summary: Create an order 
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateOrderRequest' }
+            examples:
+              create:
+                value:
+                  showtimeId: sh_1
+                  seats: ["B6","A11"]
+                  customer:
+                    name: "Colby Johnson"
+                    email: "colb2@example.com"
+      responses:
+        '201':
+          description: Order created and seats occupied
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '402':
+          description: Seats are unavailable
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SeatConflictError' }
+
+  /pay:
+    post:
+      tags: [Payments]
+      summary: Confirm an order and charge
+      description: >
+        Charges and confirms tickets are received
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentRequest' }
+            examples:
+              pay:
+                value:
+                  orderId: order_2224
+                  paymentToken: token_mc_albc
+      responses:
+        '200':
+          description: Payment confirmed, tickets issued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentResult' }
+        '404':
+          description: Order not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+components:
+  schemas:
+    Showtime:
+      type: object
+      required: [id, startTime, auditorium]
+      properties:
+        id: { type: string, example: "sh_101" }
+        startTime: { type: string, format: date-time }
+        auditorium: { type: string, example: "Aud 3" }
+
+    Seat:
+      type: object
+      required: [seatId, row, number, status]
+      properties:
+        seatId: { type: string, example: "B6" }
+        row: { type: string, example: "A" }
+        number: { type: integer, example: 10 }
+        status:
+          type: string
+          enum: [AVAILABLE, OCCUPIED, SOLD]
+
+    Customer:
+      type: object
+      required: [name, email]
+      properties:
+        name: { type: string, example: "Jane Roe" }
+        email: { type: string, format: email, example: "anon@example.com" }
+        phone: { type: string, nullable: true }
+
+    CreateOrderRequest:
+      type: object
+      required: [showtimeId, seats, customer]
+      properties:
+        showtimeId: { type: string, example: "sh_1" }
+        seats:
+          type: array
+          items: { type: string, example: "B6" }
+          minItems: 1
+        customer: { $ref: '#/components/schemas/Customer' }
+
+    Order:
+      type: object
+      required: [orderId, status, showtimeId, seats, created]
+      properties:
+        orderId: { type: string, example: "ord_2424" }
+        status:
+          type: string
+          enum: [HELD, CONFIRMED]
+        showtimeId: { type: string, example: "sh_1" }
+        seats:
+          type: array
+          items:
+            type: object
+            properties:
+              seatId: { type: string, example: "A10" }
+              price: { type: number, format: float, example: 12.5 }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        total: { type: number, format: float, example: 25.00 }
+        currency: { type: string, example: "USD" }
+
+    Ticket:
+      type: object
+      required: [seatId, qrCode]
+      properties:
+        seatId: { type: string, example: "A10" }
+        qrCode:
+          type: string
+          description: URL to an image
+          example: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA"
+
+    PaymentRequest:
+      type: object
+      required: [orderId, paymentToken]
+      properties:
+        orderId: { type: string, example: "ord_22323" }
+        paymentToken:
+          type: string
+          description: Token from payment provider
+          example: "tok_visa_232"
+
+    PaymentResult:
+      type: object
+      required: [orderId, paymentStatus]
+      properties:
+        orderId: { type: string, example: "ord_4444" }
+        paymentStatus:
+          type: string
+          enum: [CONFIRMED, FAILED]
+        tickets:
+          type: array
+          items: { $ref: '#/components/schemas/Ticket' }
+
